@@ -8,10 +8,12 @@ import android.media.AudioManager
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.LibraryResult
@@ -61,6 +63,9 @@ class PlaybackService : MediaLibraryService() {
         const val BEHIND = 20
         const val AHEAD = 100
         const val SLACK = 20
+        const val NOW_ID = "now"
+        const val NOW_MAX = 30
+        const val TAG = "SimpleTune"
     }
 
     override fun onCreate() {
@@ -92,7 +97,10 @@ class PlaybackService : MediaLibraryService() {
 
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
                 saveState()
-                handler.post { slideWindow() }
+                handler.post {
+                    slideWindow()
+                    notifyNowChanged()
+                }
             }
         })
 
@@ -235,6 +243,33 @@ class PlaybackService : MediaLibraryService() {
 
     // ---- ライブラリ/再生コールバック ----
 
+    private fun nowRoot(): MediaItem = MediaItem.Builder()
+        .setMediaId(NOW_ID)
+        .setMediaMetadata(
+            MediaMetadata.Builder().setTitle("再生中").setIsBrowsable(true).setIsPlayable(false)
+                .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED).build()
+        )
+        .build()
+
+    /** 現在曲から後ろの曲(キューの代わり)。プレイヤーが空なら最後に再生した曲から。 */
+    private fun nowPlayingItems(): List<MediaItem> {
+        val n = player.mediaItemCount
+        if (n > 0) {
+            val from = player.currentMediaItemIndex
+            return (from until minOf(n, from + NOW_MAX)).map { player.getMediaItemAt(it) }
+        }
+        val lib = LibraryRepo.library.value ?: return emptyList()
+        val id = Settings.lastMediaId ?: return emptyList()
+        val q = lib.queueFor(Settings.scopePath, asc)
+        val i = q.indexById[id] ?: return emptyList()
+        return q.tracks.subList(i, minOf(q.tracks.size, i + NOW_MAX)).map { it.toMediaItem() }
+    }
+
+    /** 曲が変わるたびに「おすすめ」(再生中フォルダ)を入れ直す。 */
+    private fun notifyNowChanged() {
+        session?.notifyChildrenChanged(NOW_ID, nowPlayingItems().size, null)
+    }
+
     private suspend fun awaitLibrary(): Library? =
         withTimeoutOrNull(15_000) { LibraryRepo.ensureLoaded(this@PlaybackService) }
 
@@ -251,6 +286,8 @@ class PlaybackService : MediaLibraryService() {
             browser: MediaSession.ControllerInfo,
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<MediaItem>> = scope.future {
+            // 「おすすめ/最近」の要求には、「再生中」フォルダ(現在曲から後ろ)を返す
+            if (params?.isRecent == true || params?.isSuggested == true) return@future LibraryResult.ofItem(nowRoot(), params)
             val root = awaitLibrary()?.root ?: Folder("", "", null)
             LibraryResult.ofItem(root.toMediaItem(), params)
         }
@@ -261,6 +298,7 @@ class PlaybackService : MediaLibraryService() {
             mediaId: String
         ): ListenableFuture<LibraryResult<MediaItem>> = scope.future {
             val lib = awaitLibrary()
+            if (mediaId == NOW_ID) return@future LibraryResult.ofItem(nowRoot(), null)
             val item = lib?.tracksById?.get(mediaId)?.toMediaItem()
                 ?: lib?.folderOfMediaId(mediaId)?.toMediaItem()
             if (item != null) LibraryResult.ofItem(item, null)
@@ -275,11 +313,23 @@ class PlaybackService : MediaLibraryService() {
             pageSize: Int,
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
+            try {
+            if (parentId == NOW_ID) {
+                awaitLibrary()
+                val now = nowPlayingItems()
+                return@future LibraryResult.ofItemList(ImmutableList.copyOf(now), params)
+            }
             val folder = awaitLibrary()?.folderOfMediaId(parentId)
                 ?: return@future LibraryResult.ofError<ImmutableList<MediaItem>>(LibraryResult.RESULT_ERROR_BAD_VALUE)
-            val items = folder.sortedSubfolders(asc).map { it.toMediaItem() } +
-                folder.sortedTracks(asc).map { it.toMediaItem() }
+            val subfolders = folder.sortedSubfolders(asc)
+            // Android Auto は先頭の項目の中身を「おすすめ」に使うので、ルートの先頭に「再生中」を置く
+            val head = if (folder.path.isEmpty()) listOf(nowRoot()) else emptyList()
+            val items = head + subfolders.map { it.toMediaItem() } + folder.sortedTracks(asc).map { it.toMediaItem() }
             LibraryResult.ofItemList(ImmutableList.copyOf(pageOf(items, page, pageSize)), params)
+            } catch (e: Throwable) {
+                Log.e(TAG, "onGetChildren failed parent=$parentId", e)
+                LibraryResult.ofError(LibraryResult.RESULT_ERROR_UNKNOWN)
+            }
         }
 
         override fun onSearch(
