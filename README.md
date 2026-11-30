@@ -15,3 +15,33 @@ Android Studio で開くか、Gradle 8.9 で `gradle :app:assembleDebug`。
 
 ## Android Auto で試す
 Android Auto 開発者設定で「提供元不明のアプリ」を有効にすると、サイドロードしたアプリが表示されます。
+
+## Android Auto 開発メモ (ハマりどころ)
+
+### DHU(Desktop Head Unit)での確認手順
+1. SDK Manager で `extras;google;auto` を入れる (`%LOCALAPPDATA%\Android\Sdk\extras\google\auto\desktop-head-unit.exe`)。
+2. スマホの Android Auto 開発者設定 →「⋮」→「ヘッドユニットサーバーを起動」。開発者モードはバージョン表示を10回タップで切替(再度タップすると無効に戻ることがある)。
+3. `adb forward tcp:5277 tcp:5277` してから DHU を起動。
+- `adb install -r` 後や AA 側の強制停止後は、サーバー/DHU の再起動が必要。AA を強制停止するとサーバーも止まる。
+- DHU は古いプロセス/画面キャッシュを引きずる。ビルドを入れ替えたら `am force-stop dev.onboard.simpletune` してから開き直す。
+- ログ: `adb logcat -s SimpleTune:V AndroidRuntime:E`。ANR は `adb logcat | grep -i ANR`。ホスト側の制限は `SectionedItemTemplateIn` を grep。
+
+### 一覧が「ぐるぐる」のまま進まない (ANR / デッドロック)
+- 症状: DHU/AA でアプリを開くと読み込み中のスピナーが回り続ける。`onGetChildren` のログも出ない。
+- 原因: `MediaLibrarySession.Callback.onGetLibraryRoot` の中で `awaitLibrary()` (IO でのライブラリ読み込み完了待ち) をしていた。
+  AA(レガシー MediaBrowser) 経由の `onGetRoot` は media3 (`MediaLibraryServiceLegacyStub.onGetRoot`) が **メインスレッドで `future.get()` と同期待ち**する。
+  一方 `scope` は `Dispatchers.Main.immediate` で、IO 完了後はメインスレッドで再開しようとするため、メインが待機中で戻れず **デッドロック → ANR**
+  (`ANR in ... executing service PlaybackService, waited 200004ms`, スタックに `JobListenableFuture.get` → `onGetRoot`)。
+- 起きる条件: プロセスのコールドスタート直後など、ライブラリが未ロードのときにルート要求が先に来た場合(競合なので毎回ではない)。
+- 対策: `onGetLibraryRoot` ではライブラリを待たず、固定のルート項目を即返す。**同期待ちされるコールバックの中で、メインスレッドに戻る必要のある suspend を待たないこと。**
+  (`onGetChildren` などの非同期コールバックでは待ってよい)
+
+### 1画面に表示されるのは 20 件まで (超過分は切り捨て)
+- 症状: フォルダ一覧が途中(例: 20 件目)で終わり、それ以降が表示されない。サービスは全件を返している。
+- 原因: AA のホストが表示件数を制限している。ログに
+  `SectionedItemTemplateIn: The host is restricting the number of visible items to 20 from the given 46`。
+  `pageSize` は `Int.MAX_VALUE` で来るためページ分割では解決しない。件数制限は車載機/AA 側が決める。
+- 対象: フォルダ・曲の区別なく、表示する項目の合計(サブフォルダ+曲)が対象。
+- 対策: 項目が `HOST_ITEM_LIMIT`(20) を超えるときは、先頭の 19 件をそのまま見せ、20 件目を「続き: 先頭名 〜 末尾名」という仮想フォルダ `g:<path>|<from>|<to>` にする。
+  続きを開いたときも同じ規則で再帰的に分割する(`PlaybackService.layoutGroups`)。再生キューは仮想フォルダの影響を受けない(実フォルダ単位)。
+- 検索結果(`onGetSearchResult`)も同じ規則で分割する(仮想フォルダ ID は `s:<query>|<from>|<to>`)。

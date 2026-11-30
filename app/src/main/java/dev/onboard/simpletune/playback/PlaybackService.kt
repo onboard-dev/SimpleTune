@@ -65,6 +65,7 @@ class PlaybackService : MediaLibraryService() {
         const val SLACK = 20
         const val NOW_ID = "now"
         const val NOW_MAX = 30
+        const val HOST_ITEM_LIMIT = 20 // Android Auto ホストが 1 画面に表示する最大件数
         const val TAG = "SimpleTune"
     }
 
@@ -273,11 +274,48 @@ class PlaybackService : MediaLibraryService() {
     private suspend fun awaitLibrary(): Library? =
         withTimeoutOrNull(15_000) { LibraryRepo.ensureLoaded(this@PlaybackService) }
 
-    private fun <T> pageOf(all: List<T>, page: Int, pageSize: Int): List<T> {
-        val from = minOf(all.size.toLong(), page.toLong() * pageSize).toInt()
-        val to = minOf(all.size.toLong(), from.toLong() + pageSize).toInt()
-        return all.subList(from, to)
+    /**
+     * 仮想フォルダ(表示上限を超えた「続き」): 全項目のうち [from, to) の範囲。
+     * [search]=false なら key はフォルダパス (`g:`)、true なら検索クエリ (`s:`)。
+     */
+    private class GroupId(val search: Boolean, val key: String, val from: Int, val to: Int)
+
+    private fun groupId(search: Boolean, key: String, from: Int, to: Int) =
+        "${if (search) "s" else "g"}:$key|$from|$to"
+
+    private fun parseGroupId(id: String): GroupId? {
+        val search = when {
+            id.startsWith("g:") -> false
+            id.startsWith("s:") -> true
+            else -> return null
+        }
+        val parts = id.substring(2).split('|')
+        if (parts.size < 3) return null
+        val to = parts[parts.size - 1].toIntOrNull() ?: return null
+        val from = parts[parts.size - 2].toIntOrNull() ?: return null
+        return GroupId(search, parts.dropLast(2).joinToString("|"), from, to)
     }
+
+    /** all[from, to) が表示上限以内ならそのまま、超えるなら先頭を見せて残りを「続き」にする(多段)。 */
+    private fun layoutGroups(search: Boolean, key: String, all: List<MediaItem>, from: Int, to: Int): List<MediaItem> {
+        val n = to - from
+        if (n <= HOST_ITEM_LIMIT) return all.subList(from, to)
+        // 先頭の (上限-1) 件はそのまま見せ、最後の1枠を「続き」(残り全部の仮想フォルダ)にする。
+        // 続きを開いたときも同じ規則で再帰的に分割される。
+        val shown = HOST_ITEM_LIMIT - 1
+        val s = from + shown
+        val a = all[s].mediaMetadata.title ?: ""
+        val b = all[to - 1].mediaMetadata.title ?: ""
+        return all.subList(from, s) + groupItem(groupId(search, key, s, to), "続き: $a 〜 $b")
+    }
+
+    private fun groupItem(id: String, title: String): MediaItem = MediaItem.Builder()
+        .setMediaId(id)
+        .setMediaMetadata(
+            MediaMetadata.Builder().setTitle(title).setIsBrowsable(true).setIsPlayable(false)
+                .setMediaType(MediaMetadata.MEDIA_TYPE_FOLDER_MIXED).build()
+        )
+        .build()
 
     private inner class LibraryCallback : MediaLibrarySession.Callback {
 
@@ -288,8 +326,9 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<LibraryResult<MediaItem>> = scope.future {
             // 「おすすめ/最近」の要求には、「再生中」フォルダ(現在曲から後ろ)を返す
             if (params?.isRecent == true || params?.isSuggested == true) return@future LibraryResult.ofItem(nowRoot(), params)
-            val root = awaitLibrary()?.root ?: Folder("", "", null)
-            LibraryResult.ofItem(root.toMediaItem(), params)
+            // レガシー(AA)経由の onGetRoot は media3 がメインスレッドで future.get() するため、
+            // ここで IO のロード完了を待つとメインスレッドへ戻れずデッドロック(ANR)になる。待たずに返す。
+            LibraryResult.ofItem(Folder("", "", null).toMediaItem(), params)
         }
 
         override fun onGetItem(
@@ -299,6 +338,7 @@ class PlaybackService : MediaLibraryService() {
         ): ListenableFuture<LibraryResult<MediaItem>> = scope.future {
             val lib = awaitLibrary()
             if (mediaId == NOW_ID) return@future LibraryResult.ofItem(nowRoot(), null)
+            if (parseGroupId(mediaId) != null) return@future LibraryResult.ofItem(groupItem(mediaId, "…"), null)
             val item = lib?.tracksById?.get(mediaId)?.toMediaItem()
                 ?: lib?.folderOfMediaId(mediaId)?.toMediaItem()
             if (item != null) LibraryResult.ofItem(item, null)
@@ -314,18 +354,31 @@ class PlaybackService : MediaLibraryService() {
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
             try {
+            Log.d(TAG, "onGetChildren parent=$parentId page=$page pageSize=$pageSize")
             if (parentId == NOW_ID) {
                 awaitLibrary()
                 val now = nowPlayingItems()
                 return@future LibraryResult.ofItemList(ImmutableList.copyOf(now), params)
             }
-            val folder = awaitLibrary()?.folderOfMediaId(parentId)
+            val lib = awaitLibrary()
+            val group = parseGroupId(parentId)
+            if (group != null && group.search) {
+                val hits = lib?.search(group.key, asc)?.map { it.toMediaItem() } ?: emptyList()
+                val part = if (page == 0 && group.to <= hits.size) layoutGroups(true, group.key, hits, group.from, group.to) else emptyList()
+                return@future LibraryResult.ofItemList(ImmutableList.copyOf(part), params)
+            }
+            val folder = lib?.foldersByPath?.get(group?.key ?: parentId.removePrefix("d:").takeIf { parentId.startsWith("d:") })
                 ?: return@future LibraryResult.ofError<ImmutableList<MediaItem>>(LibraryResult.RESULT_ERROR_BAD_VALUE)
-            val subfolders = folder.sortedSubfolders(asc)
+            val all = folder.sortedSubfolders(asc).map { it.toMediaItem() } +
+                folder.sortedTracks(asc).map { it.toMediaItem() }
+            // Android Auto のホストは 1 画面 20 件までしか表示しない(超過分は切り捨て)ので、
+            // 20 件を超える場合は順序を保ったまま仮想フォルダ(「A 〜 B」)に分割する
+            val laidOut = layoutGroups(false, folder.path, all, group?.from ?: 0, group?.to ?: all.size)
             // Android Auto は先頭の項目の中身を「おすすめ」に使うので、ルートの先頭に「再生中」を置く
-            val head = if (folder.path.isEmpty()) listOf(nowRoot()) else emptyList()
-            val items = head + subfolders.map { it.toMediaItem() } + folder.sortedTracks(asc).map { it.toMediaItem() }
-            LibraryResult.ofItemList(ImmutableList.copyOf(pageOf(items, page, pageSize)), params)
+            val head = if (group == null && folder.path.isEmpty()) listOf(nowRoot()) else emptyList()
+            val result = if (page == 0) head + laidOut else emptyList()
+            Log.d(TAG, "onGetChildren parent=$parentId -> ${result.size} items (total ${all.size})")
+            LibraryResult.ofItemList(ImmutableList.copyOf(result), params)
             } catch (e: Throwable) {
                 Log.e(TAG, "onGetChildren failed parent=$parentId", e)
                 LibraryResult.ofError(LibraryResult.RESULT_ERROR_UNKNOWN)
@@ -352,7 +405,9 @@ class PlaybackService : MediaLibraryService() {
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
             val hits = awaitLibrary()?.search(query, asc)?.map { it.toMediaItem() } ?: emptyList()
-            LibraryResult.ofItemList(ImmutableList.copyOf(pageOf(hits, page, pageSize)), params)
+            // 検索結果も 1 画面 20 件までしか表示されないので、超える分は「続き」にする
+            val part = if (page == 0) layoutGroups(true, query, hits, 0, hits.size) else emptyList()
+            LibraryResult.ofItemList(ImmutableList.copyOf(part), params)
         }
 
         /**
