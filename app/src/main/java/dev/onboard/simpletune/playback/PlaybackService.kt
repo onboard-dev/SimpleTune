@@ -12,6 +12,7 @@ import android.util.Log
 import android.os.SystemClock
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -65,6 +66,8 @@ class PlaybackService : MediaLibraryService() {
         const val SLACK = 20
         const val NOW_ID = "now"
         const val NOW_MAX = 30
+        const val NOW_NEXT_WIDE = 14 // 再生画面(タイトル行)のファイル名の表示幅(全角換算)
+        const val SUB_WIDE = 17 // サブ行のファイル名の表示幅(全角換算)
         const val HOST_ITEM_LIMIT = 20 // Android Auto ホストが 1 画面に表示する最大件数
         const val TAG = "SimpleTune"
     }
@@ -109,7 +112,7 @@ class PlaybackService : MediaLibraryService() {
             this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
-        session = MediaLibrarySession.Builder(this, player, LibraryCallback())
+        session = MediaLibrarySession.Builder(this, nowNextPlayer(player), LibraryCallback())
             .setSessionActivity(activityIntent)
             .build()
 
@@ -128,6 +131,47 @@ class PlaybackService : MediaLibraryService() {
                 delay(5_000)
                 if (player.isPlaying) saveState()
             }
+        }
+    }
+
+    /** 表示幅(全角=1、半角=0.5)で [maxWide] 文字分に切り詰める。折り返し防止用。 */
+    private fun crop(text: String, maxWide: Int = NOW_NEXT_WIDE): String {
+        var w = 0.0
+        val sb = StringBuilder()
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            val cw = if (cp < 0x80 || cp in 0xFF61..0xFF9F) 0.5 else 1.0 // ASCII/半角カナは半角幅
+            if (w + cw > maxWide) break
+            w += cw
+            sb.appendCodePoint(cp)
+            i += Character.charCount(cp)
+        }
+        return sb.toString()
+    }
+
+    /**
+     * 再生画面(Android Auto/通知)に出すメタデータを「今 / 次 / 次の次」にする。
+     * 曲名(1行目)="🟦 再生中" + 改行 + "🟥 次の曲"、アーティスト(2行目)="🟩 次の次の曲"。
+     * ファイル名は全角14文字分(サブ行は17文字分)で切る。曲が変わるとメタデータ変更イベントでセッションが再取得する。
+     * 行数・折り返し・改行の扱いは AA 側が決める(実験的)。
+     */
+    private fun nowNextPlayer(p: ExoPlayer): Player = object : ForwardingPlayer(p) {
+        override fun getMediaMetadata(): MediaMetadata {
+            val base = super.getMediaMetadata()
+            val cur = p.currentMediaItemIndex
+            if (cur < 0 || p.mediaItemCount == 0) return base
+            fun titleAt(i: Int) = if (i in 0 until p.mediaItemCount)
+                p.getMediaItemAt(i).mediaMetadata.title?.toString().orEmpty() else ""
+            val now = titleAt(cur).ifEmpty { base.title?.toString().orEmpty() }
+            val n1 = titleAt(cur + 1)
+            val n2 = titleAt(cur + 2)
+            val title = "🟦 ${crop(now)}" + if (n1.isEmpty()) "" else "\n🟥 ${crop(n1)}"
+            return base.buildUpon()
+                .setTitle(title)
+                .setArtist(if (n2.isEmpty()) "" else "🟩 ${crop(n2, SUB_WIDE)}")
+                .setAlbumTitle("")
+                .build()
         }
     }
 
