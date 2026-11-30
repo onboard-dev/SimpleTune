@@ -74,6 +74,8 @@ class Library(
     val root: Folder,
     val foldersByPath: Map<String, Folder>,
     val tracksById: Map<String, Track>,
+    /** Android Auto のタブになるフォルダ(ルート直下として見せる)。 */
+    val tabs: List<Folder> = emptyList(),
 ) {
     private val ascQueue by lazy { PlayQueue(flatten(root, true)) }
     private val descQueue by lazy { PlayQueue(flatten(root, false)) }

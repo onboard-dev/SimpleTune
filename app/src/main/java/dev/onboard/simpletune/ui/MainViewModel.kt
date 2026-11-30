@@ -66,6 +66,13 @@ class MainViewModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { LibraryRepo.load(app) }
     }
 
+    /** 表示設定を保存し、ライブラリを読み直す。tabs が null なら変更なし(タブ設定はそのまま)。 */
+    fun applyFilter(tabs: List<String>?, excluded: Set<String>) {
+        if (tabs != null) Settings.setTabFolders(tabs)
+        Settings.setExcludedPaths(excluded)
+        reload()
+    }
+
     // ---- 再生操作 ----
 
     fun togglePlay() {

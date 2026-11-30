@@ -121,6 +121,8 @@ class PlaybackService : MediaLibraryService() {
             if (lib != null) restoreLastState(lib)
         }
         scope.launch { Settings.sortAscending.drop(1).collect { rebuildQueue() } }
+        // 表示設定(対象/除外フォルダ)でライブラリが変わったら、AA のタブ一覧を更新させる
+        scope.launch { LibraryRepo.library.drop(1).collect { session?.notifyChildrenChanged("d:", 1, null) } }
         scope.launch {
             while (isActive) {
                 delay(5_000)
@@ -369,13 +371,18 @@ class PlaybackService : MediaLibraryService() {
             }
             val folder = lib?.foldersByPath?.get(group?.key ?: parentId.removePrefix("d:").takeIf { parentId.startsWith("d:") })
                 ?: return@future LibraryResult.ofError<ImmutableList<MediaItem>>(LibraryResult.RESULT_ERROR_BAD_VALUE)
-            val all = folder.sortedSubfolders(asc).map { it.toMediaItem() } +
-                folder.sortedTracks(asc).map { it.toMediaItem() }
+            // ルートは「タブに出すフォルダ」(設定)だけを並べる。それ以外は通常のフォルダ内容
+            val all = if (group == null && folder.path.isEmpty()) {
+                lib.tabs.map { it.toMediaItem() }
+            } else {
+                folder.sortedSubfolders(asc).map { it.toMediaItem() } +
+                    folder.sortedTracks(asc).map { it.toMediaItem() }
+            }
             // Android Auto のホストは 1 画面 20 件までしか表示しない(超過分は切り捨て)ので、
             // 20 件を超える場合は順序を保ったまま仮想フォルダ(「A 〜 B」)に分割する
             val laidOut = layoutGroups(false, folder.path, all, group?.from ?: 0, group?.to ?: all.size)
-            // Android Auto は先頭の項目の中身を「おすすめ」に使うので、ルートの先頭に「再生中」を置く
-            val head = if (group == null && folder.path.isEmpty()) listOf(nowRoot()) else emptyList()
+            // タブが未設定のときだけ、ルートに「再生中」を出す(設定済みならユーザーが選んだタブだけ)
+            val head = if (group == null && folder.path.isEmpty() && lib.tabs.isEmpty()) listOf(nowRoot()) else emptyList()
             val result = if (page == 0) head + laidOut else emptyList()
             Log.d(TAG, "onGetChildren parent=$parentId -> ${result.size} items (total ${all.size})")
             LibraryResult.ofItemList(ImmutableList.copyOf(result), params)

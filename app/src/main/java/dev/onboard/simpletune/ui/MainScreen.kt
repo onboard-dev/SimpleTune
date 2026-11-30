@@ -35,6 +35,8 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.VolumeDown
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material3.Button
@@ -138,6 +140,7 @@ fun MainScreen(vm: MainViewModel) {
     val tracks = remember(current, asc, library) { current.sortedTracks(asc) }
 
     var showSearch by remember { mutableStateOf(false) }
+    var showFilter by remember { mutableStateOf(false) }
     var searchSeed by remember { mutableStateOf("") }
 
     fun goUp() { current.parent?.let { vm.openFolder(it.path) } }
@@ -183,6 +186,7 @@ fun MainScreen(vm: MainViewModel) {
                 )
                 TextButton(onClick = { vm.toggleSort() }) { Text(if (asc) "A→Z" else "Z→A") }
                 IconButton(onClick = { vm.reload() }) { Icon(Icons.Default.Refresh, "再読み込み") }
+                IconButton(onClick = { showFilter = true }) { Icon(Icons.Default.Tune, "表示設定") }
                 IconButton(onClick = { startVoice() }) { Icon(Icons.Default.Mic, "音声操作") }
                 IconButton(onClick = { searchSeed = ""; showSearch = true }) { Icon(Icons.Default.Search, "検索") }
             }
@@ -229,6 +233,15 @@ fun MainScreen(vm: MainViewModel) {
                 library.tracksById[id]?.let { vm.openFolder(it.folder.path) }
             })
         }
+    }
+
+    if (showFilter) {
+        FilterDialog(
+            currentPath = current.path,
+            initialTabs = library.tabs.map { it.path },
+            onApply = { tabs, exc -> showFilter = false; vm.applyFilter(tabs, exc) },
+            onDismiss = { showFilter = false },
+        )
     }
 
     if (showSearch) {
@@ -347,6 +360,73 @@ private fun SearchDialog(
                             },
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * 表示設定。
+ * - タブに出すフォルダ(最大 MAX_TABS): 今開いているフォルダを追加 / ✕ で外す。Android Auto のタブになる
+ * - 除外するフォルダ: 配下ごとタブ・再生・検索から外す (今開いているフォルダを追加 / ✕ で戻す)
+ */
+@Composable
+private fun FilterDialog(
+    currentPath: String,
+    initialTabs: List<String>,
+    onApply: (tabs: List<String>?, excluded: Set<String>) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var tabs by remember { mutableStateOf(initialTabs) }
+    var excluded by remember { mutableStateOf(Settings.excludedPaths.value) }
+    val label = currentPath.ifEmpty { "/" }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.fillMaxWidth().padding(16.dp), shape = MaterialTheme.shapes.large) {
+            Column(Modifier.padding(16.dp)) {
+                Text("表示設定", style = MaterialTheme.typography.titleMedium)
+                LazyColumn(Modifier.weight(1f, fill = false).padding(top = 8.dp)) {
+                    item {
+                        Text(
+                            "タブに出すフォルダ (最大${LibraryRepo.MAX_TABS}つ・${tabs.size}つ選択中)",
+                            style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(vertical = 8.dp),
+                        )
+                    }
+                    items(tabs, key = { "t:$it" }) { p ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Default.Folder, null, Modifier.padding(end = 8.dp))
+                            Text(p, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            IconButton(onClick = { tabs = tabs - p }) { Icon(Icons.Default.Close, "タブから外す") }
+                        }
+                    }
+                    if (tabs.isEmpty()) item { Text("なし(Android Auto では「再生中」だけを表示)", style = MaterialTheme.typography.bodySmall) }
+                    item {
+                        TextButton(
+                            onClick = { tabs = tabs + currentPath },
+                            enabled = currentPath.isNotEmpty() && currentPath !in tabs && tabs.size < LibraryRepo.MAX_TABS,
+                        ) { Text("今開いているフォルダをタブに追加: $label", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                        Text("除外するフォルダ", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(vertical = 8.dp))
+                        TextButton(
+                            onClick = { excluded = excluded + currentPath },
+                            enabled = currentPath.isNotEmpty() && currentPath !in excluded,
+                        ) { Text("今開いているフォルダを除外: $label", maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                    }
+                    items(excluded.sorted(), key = { "e:$it" }) { p ->
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Text(p, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            IconButton(onClick = { excluded = excluded - p }) { Icon(Icons.Default.Close, "除外を解除") }
+                        }
+                    }
+                    if (excluded.isEmpty()) item { Text("なし", style = MaterialTheme.typography.bodySmall) }
+                }
+                Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+                    TextButton(onClick = onDismiss) { Text("キャンセル") }
+                    TextButton(onClick = {
+                        // 変更が無ければタブ設定には触れない。空にしたら未設定(「再生中」だけ表示)
+                        onApply(if (tabs == initialTabs) null else tabs, excluded)
+                    }) { Text("適用") }
                 }
             }
         }

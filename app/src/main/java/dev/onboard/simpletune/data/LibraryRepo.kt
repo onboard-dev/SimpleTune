@@ -16,6 +16,10 @@ object LibraryRepo {
     val library: StateFlow<Library?> = _library
     private val mutex = Mutex()
 
+    /** タブに出せるフォルダの最大数。AA がいくつまでタブとして出すかは実機/DHU で確認中。 */
+    const val MAX_TABS = 10
+
+
     suspend fun load(context: Context): Library? = mutex.withLock {
         val app = context.applicationContext
         val lib = withContext(Dispatchers.IO) {
@@ -55,6 +59,8 @@ object LibraryRepo {
         )
         val selection = "${MediaStore.Audio.Media.IS_RINGTONE}=0 AND " +
             "${MediaStore.Audio.Media.IS_NOTIFICATION}=0 AND ${MediaStore.Audio.Media.IS_ALARM}=0"
+        class Row(val id: Long, val name: String, val rel: String, val durationMs: Long)
+        val rows = ArrayList<Row>()
         context.contentResolver.query(collection, projection, selection, null, null)?.use { c ->
             val iId = c.getColumnIndexOrThrow(MediaStore.Audio.Media._ID)
             val iName = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DISPLAY_NAME)
@@ -62,14 +68,22 @@ object LibraryRepo {
             val iDur = c.getColumnIndexOrThrow(MediaStore.Audio.Media.DURATION)
             while (c.moveToNext()) {
                 val name = c.getString(iName) ?: continue
-                val rel = (c.getString(iPath) ?: "").trim('/')
-                val id = c.getLong(iId)
-                val folder = folderFor(rel)
-                val t = Track(id, ContentUris.withAppendedId(collection, id), name, c.getLong(iDur), folder)
-                folder.tracks.add(t)
-                tracks[t.mediaId] = t
+                rows.add(Row(c.getLong(iId), name, (c.getString(iPath) ?: "").trim('/'), c.getLong(iDur)))
             }
         }
-        return Library(root, folders, tracks)
+
+        val excluded = Settings.excludedPaths.value
+
+        for (r in rows) {
+            // 除外フォルダは、タブ・キュー・検索すべてに効くよう、ここで落とす
+            if (excluded.any { r.rel == it || r.rel.startsWith("$it/") }) continue
+            val folder = folderFor(r.rel)
+            val t = Track(r.id, ContentUris.withAppendedId(collection, r.id), r.name, r.durationMs, folder)
+            folder.tracks.add(t)
+            tracks[t.mediaId] = t
+        }
+        // タブ: ユーザーが設定したフォルダ(存在するもの)だけ。未設定なら空(AA では「再生中」だけが出る)
+        val tabs = Settings.tabFolders.value.orEmpty().mapNotNull { folders[it] }.take(MAX_TABS)
+        return Library(root, folders, tracks, tabs)
     }
 }
