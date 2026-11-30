@@ -17,7 +17,7 @@ object LibraryRepo {
     private val mutex = Mutex()
 
     /** タブに出せるフォルダの最大数。AA がいくつまでタブとして出すかは実機/DHU で確認中。 */
-    const val MAX_TABS = 10
+    const val MAX_TABS = 20
 
 
     suspend fun load(context: Context): Library? = mutex.withLock {

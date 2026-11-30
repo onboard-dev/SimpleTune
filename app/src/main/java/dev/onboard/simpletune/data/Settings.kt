@@ -14,7 +14,7 @@ object Settings {
     val sortAscending: StateFlow<Boolean> = _sortAscending
     val browsePath: StateFlow<String?> = _browsePath
 
-    /** Android Auto のタブに出すフォルダのパス(順序つき、最大10)。null/空=未設定(AA では「再生中」だけがタブに出る)。 */
+    /** Android Auto のタブに出すフォルダのパス(順序つき、最大20)。null/空=未設定(AA では「再生中」だけがタブに出る)。 */
     private val _tabFolders = MutableStateFlow<List<String>?>(null)
     /** 非表示にするフォルダのパス(配下も含めて、タブ・再生・検索から外す)。 */
     private val _excludedPaths = MutableStateFlow<Set<String>>(emptySet())
