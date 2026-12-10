@@ -141,6 +141,7 @@ fun MainScreen(vm: MainViewModel) {
 
     var showSearch by remember { mutableStateOf(false) }
     var showFilter by remember { mutableStateOf(false) }
+    var showSetup by remember { mutableStateOf(false) }
     var searchSeed by remember { mutableStateOf("") }
 
     fun goUp() { current.parent?.let { vm.openFolder(it.path) } }
@@ -241,8 +242,10 @@ fun MainScreen(vm: MainViewModel) {
             initialTabs = library.tabs.map { it.path },
             onApply = { tabs, exc -> showFilter = false; vm.applyFilter(tabs, exc) },
             onDismiss = { showFilter = false },
+            onOpenSetup = { showFilter = false; showSetup = true },
         )
     }
+    if (showSetup) SetupDialog(onDismiss = { showSetup = false })
 
     if (showSearch) {
         SearchDialog(
@@ -377,6 +380,7 @@ private fun FilterDialog(
     initialTabs: List<String>,
     onApply: (tabs: List<String>?, excluded: Set<String>) -> Unit,
     onDismiss: () -> Unit,
+    onOpenSetup: () -> Unit,
 ) {
     var tabs by remember { mutableStateOf(initialTabs) }
     var excluded by remember { mutableStateOf(Settings.excludedPaths.value) }
@@ -385,7 +389,10 @@ private fun FilterDialog(
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxWidth().padding(16.dp), shape = MaterialTheme.shapes.large) {
             Column(Modifier.padding(16.dp)) {
-                Text("表示設定", style = MaterialTheme.typography.titleMedium)
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("表示設定", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                    TextButton(onClick = onOpenSetup) { Text("初期設定チェック・診断ログ") }
+                }
                 LazyColumn(Modifier.weight(1f, fill = false).padding(top = 8.dp)) {
                     item {
                         Text(

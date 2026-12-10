@@ -26,6 +26,7 @@ import androidx.media3.session.MediaSession.MediaItemsWithStartPosition
 import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.ListenableFuture
 import dev.onboard.simpletune.MainActivity
+import dev.onboard.simpletune.data.DiagLog
 import dev.onboard.simpletune.data.Folder
 import dev.onboard.simpletune.data.Library
 import dev.onboard.simpletune.data.LibraryRepo
@@ -74,6 +75,7 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onCreate() {
         super.onCreate()
+        DiagLog.log("service", "onCreate pid=${android.os.Process.myPid()} library=${LibraryRepo.library.value != null}")
         player = ExoPlayer.Builder(this)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -89,6 +91,7 @@ class PlaybackService : MediaLibraryService() {
 
         player.addListener(object : Player.Listener {
             override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                DiagLog.log("player", "playWhenReady=$playWhenReady reason=$reason")
                 when {
                     playWhenReady -> resumeOnReconnect = false
                     reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_BECOMING_NOISY ->
@@ -187,6 +190,7 @@ class PlaybackService : MediaLibraryService() {
     private val deviceCallback = object : AudioDeviceCallback() {
         override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>) {
             if (removedDevices.none { isBluetoothOutput(it) }) return
+            DiagLog.log("bt", "output removed playWhenReady=${player.playWhenReady}")
             val wasPlaying = player.playWhenReady || SystemClock.elapsedRealtime() - noisyAt < 3_000
             player.pause()
             saveState()
@@ -195,11 +199,14 @@ class PlaybackService : MediaLibraryService() {
         }
 
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
-            if (addedDevices.none { isBluetoothOutput(it) } || !resumeOnReconnect) return
+            if (addedDevices.none { isBluetoothOutput(it) }) return
+            DiagLog.log("bt", "output added resumeOnReconnect=$resumeOnReconnect items=${player.mediaItemCount}")
+            if (!resumeOnReconnect) return
             resumeOnReconnect = false
             // ルーティングが落ち着くのを少し待つ
             handler.postDelayed({
                 if (player.mediaItemCount > 0) {
+                    DiagLog.log("bt", "auto resume play()")
                     player.prepare()
                     player.play()
                 }
@@ -278,6 +285,7 @@ class PlaybackService : MediaLibraryService() {
     }
 
     override fun onDestroy() {
+        DiagLog.log("service", "onDestroy")
         saveState()
         audioManager.unregisterAudioDeviceCallback(deviceCallback)
         handler.removeCallbacksAndMessages(null)
@@ -365,11 +373,24 @@ class PlaybackService : MediaLibraryService() {
 
     private inner class LibraryCallback : MediaLibrarySession.Callback {
 
+        override fun onConnect(
+            session: MediaSession,
+            controller: MediaSession.ControllerInfo
+        ): MediaSession.ConnectionResult {
+            DiagLog.log("conn", "connect pkg=${controller.packageName} uid=${controller.uid}")
+            return MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
+        }
+
+        override fun onDisconnected(session: MediaSession, controller: MediaSession.ControllerInfo) {
+            DiagLog.log("conn", "disconnect pkg=${controller.packageName}")
+        }
+
         override fun onGetLibraryRoot(
             session: MediaLibrarySession,
             browser: MediaSession.ControllerInfo,
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<MediaItem>> = scope.future {
+            DiagLog.log("browse", "getRoot pkg=${browser.packageName} recent=${params?.isRecent} suggested=${params?.isSuggested}")
             // 「おすすめ/最近」の要求には、「再生中」フォルダ(現在曲から後ろ)を返す
             if (params?.isRecent == true || params?.isSuggested == true) return@future LibraryResult.ofItem(nowRoot(), params)
             // レガシー(AA)経由の onGetRoot は media3 がメインスレッドで future.get() するため、
@@ -400,7 +421,7 @@ class PlaybackService : MediaLibraryService() {
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<ImmutableList<MediaItem>>> = scope.future {
             try {
-            Log.d(TAG, "onGetChildren parent=$parentId page=$page pageSize=$pageSize")
+            DiagLog.log("browse", "getChildren pkg=${browser.packageName} parent=$parentId")
             if (parentId == NOW_ID) {
                 awaitLibrary()
                 val now = nowPlayingItems()
@@ -428,7 +449,7 @@ class PlaybackService : MediaLibraryService() {
             // タブが未設定のときだけ、ルートに「再生中」を出す(設定済みならユーザーが選んだタブだけ)
             val head = if (group == null && folder.path.isEmpty() && lib.tabs.isEmpty()) listOf(nowRoot()) else emptyList()
             val result = if (page == 0) head + laidOut else emptyList()
-            Log.d(TAG, "onGetChildren parent=$parentId -> ${result.size} items (total ${all.size})")
+            DiagLog.log("browse", "getChildren parent=$parentId -> ${result.size}/${all.size}")
             LibraryResult.ofItemList(ImmutableList.copyOf(result), params)
             } catch (e: Throwable) {
                 Log.e(TAG, "onGetChildren failed parent=$parentId", e)
@@ -502,6 +523,7 @@ class PlaybackService : MediaLibraryService() {
             mediaSession: MediaSession,
             controller: MediaSession.ControllerInfo
         ): ListenableFuture<MediaItemsWithStartPosition> = scope.future {
+            DiagLog.log("conn", "playbackResumption pkg=${controller.packageName}")
             val lib = awaitLibrary()
             lib?.let { resumeItems(it) }
                 ?: MediaItemsWithStartPosition(emptyList(), C.INDEX_UNSET, C.TIME_UNSET)
