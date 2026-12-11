@@ -73,5 +73,10 @@ Android Auto 開発者設定で「提供元不明のアプリ」を有効にす�
   1. AA 開発者設定の「提供元不明のアプリ」が OFF/リセットされている(開発者モード自体が勝手に OFF になっていたことがある)。サイドロードしたアプリは ON のときだけ一覧に出る。
   2. Xiaomi(HyperOS)の「自動起動」が OFF。**ADB の `appops set <pkg> 10008 allow` では数十秒〜数分で元に戻る**(セキュリティセンターが自前の管理表で上書きする)。セキュリティ → アプリ → 権限 → 自動起動 の画面で切り替える。
   3. 省電力(電池の最適化)、低電力モード、「未使用の場合はアプリのアクティビティを一時停止」。
+- 2026-12-11 の実機調査(エンジン ON・USB 接続で adb ログ採取)で分かったこと:
+  - 不具合中、AA は SimpleTune を `playbackOnly=true`・コンポーネント `dev.onboard.simpletune/`(クラス名が空)として扱い、`getRoot` を一度も呼ばなかった(`GH.MediaPackageInfo: Got a component that doesn't exist`、`GH.MediaBCConnection: onConnectionFailed` を繰り返す)。
+  - 「提供元不明のアプリ」は ON のままだった。サービスは有効・生存・システムから `MediaBrowserService` として解決できる状態で、アプリ側のサービス不在ではない。
+  - 約15分後に自然回復した日もあれば、60分走っても治らない日もある。USB/adb 接続が直接の原因ではない。
+  - 起動時に `MediaSessionCompat: Couldn't find a unique registered media button receiver` が出ていた。v1.0.7 で `androidx.media3.session.MediaButtonReceiver` をマニフェストに登録した(AA がセッションからサービスを特定できない疑いへの対策。効果は未検証)。
 - 切り分け用に診断ログを持つ(アプリ内ファイル `files/diag.log`。「初期設定チェック・診断ログ」画面で共有/クリア)。記録内容: プロセス起動時の端末設定の状態(`env`)、サービスの起動/終了(`service`)、AA など接続元のパッケージ名(`conn`)、`getRoot`/`getChildren`(`browse`)、Bluetooth 接続での自動再開(`bt`)、再生状態(`player`)。
 - 不具合が出たら、まずエンジンを切る前に診断ログを共有する。サービスが起動していなければ `service: onCreate` が無く、AA が接続していなければ `conn: connect pkg=com.google.android.projection.gearhead` が無い。
