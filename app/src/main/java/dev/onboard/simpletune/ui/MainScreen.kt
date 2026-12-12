@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Folder
@@ -69,6 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
+import dev.onboard.simpletune.data.DiagLog
 import dev.onboard.simpletune.data.Folder
 import dev.onboard.simpletune.data.Hit
 import dev.onboard.simpletune.data.Library
@@ -186,6 +188,12 @@ fun MainScreen(vm: MainViewModel) {
                     style = MaterialTheme.typography.titleSmall,
                 )
                 TextButton(onClick = { vm.toggleSort() }) { Text(if (asc) "A→Z" else "Z→A") }
+                IconButton(onClick = {
+                    val st = DiagLog.probe?.invoke() ?: "service=not running"
+                    DiagLog.log("BUG", "★ユーザーが不具合ボタンを押した $st")
+                    DiagLog.log("BUG", "env: " + envSummary(ctx))
+                    android.widget.Toast.makeText(ctx, "不具合発生を記録しました", android.widget.Toast.LENGTH_SHORT).show()
+                }) { Icon(Icons.Default.BugReport, "不具合発生を記録") }
                 IconButton(onClick = { vm.reload() }) { Icon(Icons.Default.Refresh, "再読み込み") }
                 IconButton(onClick = { showFilter = true }) { Icon(Icons.Default.Tune, "表示設定") }
                 IconButton(onClick = { startVoice() }) { Icon(Icons.Default.Mic, "音声操作") }
@@ -239,7 +247,7 @@ fun MainScreen(vm: MainViewModel) {
     if (showFilter) {
         FilterDialog(
             currentPath = current.path,
-            initialTabs = library.tabs.map { it.path },
+            initialTabs = Settings.tabFolders.value.orEmpty().filter { library.foldersByPath.containsKey(it) }.take(LibraryRepo.MAX_TABS),
             onApply = { tabs, exc -> showFilter = false; vm.applyFilter(tabs, exc) },
             onDismiss = { showFilter = false },
             onOpenSetup = { showFilter = false; showSetup = true },
@@ -384,6 +392,7 @@ private fun FilterDialog(
 ) {
     var tabs by remember { mutableStateOf(initialTabs) }
     var excluded by remember { mutableStateOf(Settings.excludedPaths.value) }
+    var fixed4 by remember { mutableStateOf(Settings.limitTabs4.value) }
     val label = currentPath.ifEmpty { "/" }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -409,6 +418,18 @@ private fun FilterDialog(
                     }
                     if (tabs.isEmpty()) item { Text("なし(Android Auto では「再生中」だけを表示)", style = MaterialTheme.typography.bodySmall) }
                     item {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("タブを4つに固定", style = MaterialTheme.typography.bodyMedium)
+                                Text(
+                                    "ONにすると先頭4つだけを Android Auto に出す(5つ目以降は保存したまま非表示)。AA が不安定なときの切り分け用",
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
+                            androidx.compose.material3.Switch(checked = fixed4, onCheckedChange = { fixed4 = it })
+                        }
+                    }
+                    item {
                         TextButton(
                             onClick = { tabs = tabs + currentPath },
                             enabled = currentPath.isNotEmpty() && currentPath !in tabs && tabs.size < LibraryRepo.MAX_TABS,
@@ -432,6 +453,7 @@ private fun FilterDialog(
                     TextButton(onClick = onDismiss) { Text("キャンセル") }
                     TextButton(onClick = {
                         // 変更が無ければタブ設定には触れない。空にしたら未設定(「再生中」だけ表示)
+                        if (fixed4 != Settings.limitTabs4.value) Settings.setLimitTabs4(fixed4)
                         onApply(if (tabs == initialTabs) null else tabs, excluded)
                     }) { Text("適用") }
                 }

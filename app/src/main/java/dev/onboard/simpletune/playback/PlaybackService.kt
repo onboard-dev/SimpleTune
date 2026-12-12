@@ -117,8 +117,14 @@ class PlaybackService : MediaLibraryService() {
         )
         session = MediaLibrarySession.Builder(this, nowNextPlayer(player), LibraryCallback())
             .setSessionActivity(activityIntent)
+            // AA が「再生専用」扱いにする不具合の切り分け(v1.0.8): セッション名をパッケージ名にする(Auxio と同じ)
+            .setId(packageName)
             .build()
 
+        DiagLog.probe = {
+            val ctrls = session?.connectedControllers?.joinToString(",") { it.packageName } ?: "none"
+            "service=alive controllers=[$ctrls] playWhenReady=${player.playWhenReady} state=${player.playbackState} items=${player.mediaItemCount}"
+        }
         audioManager = getSystemService(AudioManager::class.java)
         audioManager.registerAudioDeviceCallback(deviceCallback, handler)
 
@@ -286,6 +292,7 @@ class PlaybackService : MediaLibraryService() {
 
     override fun onDestroy() {
         DiagLog.log("service", "onDestroy")
+        DiagLog.probe = null
         saveState()
         audioManager.unregisterAudioDeviceCallback(deviceCallback)
         handler.removeCallbacksAndMessages(null)
@@ -377,7 +384,11 @@ class PlaybackService : MediaLibraryService() {
             session: MediaSession,
             controller: MediaSession.ControllerInfo
         ): MediaSession.ConnectionResult {
-            DiagLog.log("conn", "connect pkg=${controller.packageName} uid=${controller.uid}")
+            DiagLog.log(
+                "conn",
+                "connect pkg=${controller.packageName} uid=${controller.uid} " +
+                    "auto=${session.isAutoCompanionController(controller)} notif=${session.isMediaNotificationController(controller)}"
+            )
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
         }
 

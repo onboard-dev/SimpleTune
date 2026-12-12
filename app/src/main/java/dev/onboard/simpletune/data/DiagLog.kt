@@ -19,6 +19,9 @@ object DiagLog {
     private val fmt = SimpleDateFormat("MM-dd HH:mm:ss.SSS", Locale.US)
     private val lock = Any()
 
+    /** サービスが生きている間だけ、現在の状態を文字列で返す関数を入れておく(不具合ボタン用)。 */
+    @Volatile var probe: (() -> String)? = null
+
     fun init(context: Context) {
         file = File(context.applicationContext.filesDir, "diag.log")
         log("proc", "process start pid=${android.os.Process.myPid()}")

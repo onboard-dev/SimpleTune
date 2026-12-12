@@ -19,6 +19,10 @@ object Settings {
     /** 非表示にするフォルダのパス(配下も含めて、タブ・再生・検索から外す)。 */
     private val _excludedPaths = MutableStateFlow<Set<String>>(emptySet())
 
+    /** true なら AA のタブを先頭4つに固定する(5つ目以降は保存したまま AA には出さない)。 */
+    private val _limitTabs4 = MutableStateFlow(false)
+    val limitTabs4: StateFlow<Boolean> = _limitTabs4
+
     val tabFolders: StateFlow<List<String>?> = _tabFolders
     val excludedPaths: StateFlow<Set<String>> = _excludedPaths
 
@@ -28,6 +32,12 @@ object Settings {
         _browsePath.value = prefs.getString("browse", null)
         _tabFolders.value = prefs.getString("tabs", null)?.split('\n')?.filter { it.isNotEmpty() }
         _excludedPaths.value = prefs.getStringSet("exc", emptySet())!!.toSet()
+        _limitTabs4.value = prefs.getBoolean("tabs4", false)
+    }
+
+    fun setLimitTabs4(v: Boolean) {
+        prefs.edit().putBoolean("tabs4", v).apply()
+        _limitTabs4.value = v
     }
 
     fun setTabFolders(v: List<String>?) {

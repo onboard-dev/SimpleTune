@@ -83,7 +83,7 @@ object LibraryRepo {
             tracks[t.mediaId] = t
         }
         // タブ: ユーザーが設定したフォルダ(存在するもの)だけ。未設定なら空(AA では「再生中」だけが出る)
-        val tabs = Settings.tabFolders.value.orEmpty().mapNotNull { folders[it] }.take(MAX_TABS)
+        val tabs = Settings.tabFolders.value.orEmpty().mapNotNull { folders[it] }.take(if (Settings.limitTabs4.value) 4 else MAX_TABS)
         return Library(root, folders, tracks, tabs)
     }
 }
