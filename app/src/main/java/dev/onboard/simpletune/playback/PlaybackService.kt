@@ -76,6 +76,7 @@ class PlaybackService : MediaLibraryService() {
     override fun onCreate() {
         super.onCreate()
         DiagLog.log("service", "onCreate pid=${android.os.Process.myPid()} library=${LibraryRepo.library.value != null}")
+        DiagLog.log("service", dev.onboard.simpletune.data.RideLog.pmProbe(this))
         player = ExoPlayer.Builder(this)
             .setAudioAttributes(
                 AudioAttributes.Builder()
@@ -207,6 +208,7 @@ class PlaybackService : MediaLibraryService() {
         override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>) {
             if (addedDevices.none { isBluetoothOutput(it) }) return
             DiagLog.log("bt", "output added resumeOnReconnect=$resumeOnReconnect items=${player.mediaItemCount}")
+            DiagLog.log("bt", dev.onboard.simpletune.data.RideLog.pmProbe(this@PlaybackService))
             if (!resumeOnReconnect) return
             resumeOnReconnect = false
             // ルーティングが落ち着くのを少し待つ
@@ -389,6 +391,9 @@ class PlaybackService : MediaLibraryService() {
                 "connect pkg=${controller.packageName} uid=${controller.uid} " +
                     "auto=${session.isAutoCompanionController(controller)} notif=${session.isMediaNotificationController(controller)}"
             )
+            if (controller.packageName.contains("gearhead")) {
+                DiagLog.log("conn", dev.onboard.simpletune.data.RideLog.pmProbe(this@PlaybackService))
+            }
             return MediaSession.ConnectionResult.AcceptedResultBuilder(session).build()
         }
 

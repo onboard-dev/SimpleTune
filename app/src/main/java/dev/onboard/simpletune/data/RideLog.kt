@@ -3,6 +3,7 @@ package dev.onboard.simpletune.data
 import android.app.ActivityManager
 import android.content.Context
 import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
@@ -39,12 +40,31 @@ object RideLog {
 
     private fun prefs(ctx: Context) = ctx.getSharedPreferences("simpletune", Context.MODE_PRIVATE)
 
+    /**
+     * AA が「使えるメディアアプリ」を探すのと同じ問い合わせ(MediaBrowserService を持つサービス)を自分で行い、
+     * 結果に自分が含まれるか、他のアプリ、自分のインストール情報を1行にする。
+     */
+    fun pmProbe(ctx: Context): String = try {
+        val pm = ctx.packageManager
+        val list = pm.queryIntentServices(android.content.Intent("android.media.browse.MediaBrowserService"), 0)
+            .map { it.serviceInfo.packageName }.distinct()
+        val self = ctx.packageName
+        val pi = pm.getPackageInfo(self, 0)
+        val fmt = SimpleDateFormat("MM-dd HH:mm", Locale.US)
+        val installer = try {
+            if (Build.VERSION.SDK_INT >= 30) pm.getInstallSourceInfo(self).installingPackageName else pm.getInstallerPackageName(self)
+        } catch (e: Exception) { "?" }
+        val enabled = pm.getComponentEnabledSetting(android.content.ComponentName(self, "dev.onboard.simpletune.playback.PlaybackService"))
+        "pm: 自分=${if (self in list) "含む" else "★含まない"} 一覧=${list.joinToString(",") { it.substringAfterLast('.') }} " +
+            "更新=${fmt.format(Date(pi.lastUpdateTime))} 初回=${fmt.format(Date(pi.firstInstallTime))} installer=$installer svcEnabled=$enabled"
+    } catch (e: Exception) { "pm: 失敗 ${e.javaClass.simpleName}" }
+
     fun snapshot(ctx: Context, env: String): String {
         val am = ctx.getSystemService(ActivityManager::class.java)
         val mi = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
         val up = (SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime()) / 1000
         val svc = DiagLog.probe?.invoke() ?: "service=not running"
-        return "$svc procUptime=${up}s availMem=${mi.availMem shr 20}MB lowMemory=${mi.lowMemory} | env: $env"
+        return "$svc ${pmProbe(ctx)} procUptime=${up}s availMem=${mi.availMem shr 20}MB lowMemory=${mi.lowMemory} | env: $env"
     }
 
     /** 「載」: 車に乗る前に押す。以後のログをここから詳しく残す起点にする。 */
