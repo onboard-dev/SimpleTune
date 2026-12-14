@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -23,7 +24,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowUpward
-import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
 import androidx.compose.material.icons.filled.Folder
@@ -70,7 +70,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
-import dev.onboard.simpletune.data.DiagLog
+import dev.onboard.simpletune.data.RideLog
 import dev.onboard.simpletune.data.Folder
 import dev.onboard.simpletune.data.Hit
 import dev.onboard.simpletune.data.Library
@@ -188,12 +188,23 @@ fun MainScreen(vm: MainViewModel) {
                     style = MaterialTheme.typography.titleSmall,
                 )
                 TextButton(onClick = { vm.toggleSort() }) { Text(if (asc) "A→Z" else "Z→A") }
-                IconButton(onClick = {
-                    val st = DiagLog.probe?.invoke() ?: "service=not running"
-                    DiagLog.log("BUG", "★ユーザーが不具合ボタンを押した $st")
-                    DiagLog.log("BUG", "env: " + envSummary(ctx))
-                    android.widget.Toast.makeText(ctx, "不具合発生を記録しました", android.widget.Toast.LENGTH_SHORT).show()
-                }) { Icon(Icons.Default.BugReport, "不具合発生を記録") }
+                val tight = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp)
+                TextButton(
+                    onClick = {
+                        RideLog.board(ctx, envSummary(ctx))
+                        android.widget.Toast.makeText(ctx, "乗車前の記録をしました", android.widget.Toast.LENGTH_SHORT).show()
+                    },
+                    contentPadding = tight, modifier = Modifier.defaultMinSize(minWidth = 1.dp),
+                ) { Text("載") }
+                TextButton(
+                    onClick = {
+                        android.widget.Toast.makeText(ctx, "不具合を記録中…", android.widget.Toast.LENGTH_SHORT).show()
+                        RideLog.bug(ctx, envSummary(ctx)) { msg ->
+                            android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    },
+                    contentPadding = tight, modifier = Modifier.defaultMinSize(minWidth = 1.dp),
+                ) { Text("不") }
                 IconButton(onClick = { vm.reload() }) { Icon(Icons.Default.Refresh, "再読み込み") }
                 IconButton(onClick = { showFilter = true }) { Icon(Icons.Default.Tune, "表示設定") }
                 IconButton(onClick = { startVoice() }) { Icon(Icons.Default.Mic, "音声操作") }

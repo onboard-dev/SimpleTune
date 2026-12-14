@@ -44,6 +44,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import dev.onboard.simpletune.data.DiagLog
+import dev.onboard.simpletune.data.RideLog
 
 private enum class Level(val mark: String) { OK("✅"), TODO("⚠️"), UNKNOWN("❓") }
 
@@ -212,6 +213,8 @@ fun SetupDialog(onDismiss: () -> Unit) {
     val ctx = LocalContext.current
     var tick by remember { mutableIntStateOf(0) }
     var logText by remember { mutableStateOf(DiagLog.read(40)) }
+    var saveStatus by remember { mutableStateOf("") }
+    var savedList by remember { mutableStateOf(RideLog.listSaved(ctx)) }
 
     // 設定画面から戻ってきたら再判定する
     DisposableEffect(ctx) {
@@ -270,6 +273,15 @@ fun SetupDialog(onDismiss: () -> Unit) {
                             OutlinedButton(onClick = { DiagLog.clear(); logText = "" }) { Text("クリア") }
                             OutlinedButton(onClick = { logText = DiagLog.read(40) }) { Text("更新") }
                         }
+                        OutlinedButton(
+                            onClick = {
+                                saveStatus = "保存中…(端末ログの許可画面が出たら許可)"
+                                RideLog.saveLogcat(ctx, "manual") { msg -> saveStatus = msg; savedList = RideLog.listSaved(ctx) }
+                            },
+                            modifier = Modifier.padding(top = 8.dp),
+                        ) { Text("ここまでのログを保存(AAの内部ログ含む)") }
+                        if (saveStatus.isNotEmpty()) Text(saveStatus, style = MaterialTheme.typography.bodySmall)
+                        if (savedList.isNotEmpty()) Text("保存済み:\n$savedList", fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 13.sp)
                         Text(
                             logText.ifEmpty { "(記録なし)" },
                             fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 13.sp,
