@@ -22,6 +22,10 @@
         <meta-data
             android:name="com.google.android.gms.car.application"
             android:resource="@xml/automotive_app_desc" />
+        <!-- 車の画面に出る通知の小さなアイコン(Musicolet と同じ宣言) -->
+        <meta-data
+            android:name="com.google.android.gms.car.notification.SmallIcon"
+            android:resource="@drawable/ic_stat_music" />
 
         <activity
             android:name=".MainActivity"
@@ -41,6 +45,9 @@
                 <action android:name="androidx.media3.session.MediaLibraryService" />
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
+            <meta-data
+                android:name="com.google.android.gms.car.notification.SmallIcon"
+                android:resource="@drawable/ic_stat_music" />
         </service>
 
         <!-- メディアボタン用レシーバー。未登録だとAAがセッションからサービスを特定できず「再生専用」扱いになる疑いがある -->

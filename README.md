@@ -80,5 +80,7 @@ Android Auto 開発者設定で「提供元不明のアプリ」を有効にす�
   - 起動時に `MediaSessionCompat: Couldn't find a unique registered media button receiver` が出ていた。v1.0.7 で `androidx.media3.session.MediaButtonReceiver` をマニフェストに登録した(AA がセッションからサービスを特定できない疑いへの対策。効果は未検証)。
 - v1.0.8 の切り分け用の変更: (1) セッション名(`MediaLibrarySession.setId`)をパッケージ名にした(Auxio と同じ。AA が `playbackOnly`・クラス名なしで扱う件の実験)。(2) 「表示設定」に「タブを4つに固定」スイッチ(ON で先頭4つだけ AA に出す。5つ目以降は保存したまま)。(3) 診断ログの `conn` に `auto=`(AA 補助コントローラーか)・`notif=` を追加。(4) メイン画面上部の虫アイコンで不具合発生時の状態を診断ログに記録。
 - 不具合時に「最近使ったアプリ」を全消去して AA が作り直されると復帰した例がある(2026-12-12)。Auxio / Sazanami / Namida / Shuttle2 を調べたが同じ症状の既知報告は無かった(Namida・Shuttle2 に「AA を強制停止すると直る」例あり)。
+- v1.0.9: Musicolet(Play 版で AA が安定)のマニフェストを調べ、AA 用メタデータ `com.google.android.gms.car.notification.SmallIcon`(車の画面の通知アイコン)を application と `PlaybackService` に追加した(効果は未検証)。Musicolet は自動起動 ignore・電池最適化の除外なしでも安定しているので、これらは原因ではなさそう。他の違い: Musicolet は一覧用サービス(`MediaBrowserServiceImpl`、FGS なし)と再生用サービス(`MusicService`)が別。
+- 2026-12-14 の不具合(15:05)では、AA 起動の1.5秒後に lmkd が SimpleTune(キャッシュ状態)を終了していた。12/12 の不具合では終了は無く、全てを説明はしない。AA の内部ログ(`GH.*`)は、端末ログに 15:28 以降のみ出ていた(「デバッグログを強制」が不具合時に効いていなかった可能性)。
 - 切り分け用に診断ログを持つ(アプリ内ファイル `files/diag.log`。「初期設定チェック・診断ログ」画面で共有/クリア)。記録内容: プロセス起動時の端末設定の状態(`env`)、サービスの起動/終了(`service`)、AA など接続元のパッケージ名(`conn`)、`getRoot`/`getChildren`(`browse`)、Bluetooth 接続での自動再開(`bt`)、再生状態(`player`)。
 - 不具合が出たら、まずエンジンを切る前に診断ログを共有する。サービスが起動していなければ `service: onCreate` が無く、AA が接続していなければ `conn: connect pkg=com.google.android.projection.gearhead` が無い。
