@@ -61,14 +61,16 @@ object RideLog {
 
     fun saveLogcat(ctx: Context, reason: String, onDone: (String) -> Unit) {
         val app = ctx.applicationContext
+        // プレイヤーはメインスレッドからしか読めないので、先にここ(呼び出し側=メイン)で状態を取っておく
+        val probeText = try { DiagLog.probe?.invoke() } catch (e: Exception) { "probe失敗: ${e.javaClass.simpleName}" } ?: "service=not running"
         ioScope.launch {
-            val msg = try { doSave(app, reason) } catch (e: Exception) { "保存に失敗: ${e.javaClass.simpleName} ${e.message}" }
+            val msg = try { doSave(app, reason, probeText) } catch (e: Exception) { "保存に失敗: ${e.javaClass.simpleName} ${e.message}" }
             DiagLog.log("RIDE", msg)
             Handler(Looper.getMainLooper()).post { onDone(msg) }
         }
     }
 
-    private suspend fun doSave(ctx: Context, reason: String): String {
+    private suspend fun doSave(ctx: Context, reason: String, probeText: String): String {
         val now = System.currentTimeMillis()
         val rideStart = prefs(ctx).getLong("rideStart", 0L)
         val since = if (rideStart > 0 && now - rideStart < 8 * 3600_000L) rideStart - 60_000L else now - 3 * 3600_000L
@@ -82,7 +84,7 @@ object RideLog {
         var kept = 0L
         out.bufferedWriter().use { w ->
             w.write("# reason=$reason saved=${logcatTime.format(Date(now))} since=${logcatTime.format(Date(since))} READ_LOGS=$hasPerm\n")
-            w.write("# " + (DiagLog.probe?.invoke() ?: "service=not running") + "\n")
+            w.write("# " + probeText + "\n")
             var size = 0L
             p.inputStream.bufferedReader().useLines { seq ->
                 for (l in seq) {
