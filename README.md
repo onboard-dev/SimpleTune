@@ -85,5 +85,15 @@ Android Auto 開発者設定で「提供元不明のアプリ」を有効にす�
 - v1.0.10: 画面上部の「載」「不」ボタン。車に乗る前に「載」(乗車前の状態を記録)、不具合を見つけたら「不」(状態を記録し、端末ログから AA の内部ログ `GH.*`/`CAR.*`・プロセスの起動/終了・lmkd・ワイヤレスデバッグの切断などを `files/saved/` に保存)。「初期設定チェック」画面にも「ここまでのログを保存」ボタンがある。端末ログを読むには `adb shell pm grant dev.onboard.simpletune android.permission.READ_LOGS` が必要(HyperOS ではシェルの権限付与が拒否されることがある。開発者向けオプションの「USBデバッグ(セキュリティ設定)」を ON にして再接続)。許可が無いときは自アプリのログだけ保存する。
 - 調査用の端末設定(再起動で戻る): `adb tcpip 5555`(Wi-Fi が変わってもワイヤレスデバッグのように切れない)、`adb logcat -G 64M`。ワイヤレスデバッグは Wi-Fi の接続先が変わる(ワイヤレス AA が車の Wi-Fi に切り替える)と Android が自動で OFF にする(`AdbDebuggingManager: Detected wifi network change`)。
 - 正常な接続では、AA の内部ログに `GH.AvailableAppFinder: App provider Media found available apps {…}` が出て、SimpleTune(`PlaybackService`)・Musicolet・YouTube Music などが並ぶ。不具合のときにこの一覧から SimpleTune が消えているかが、次の決め手。
+- v1.0.11: 「載」「不」「ここまでのログを保存」が失敗していた不具合を修正(Media3 のプレイヤーをメインスレッド以外から読んでいた)。保存は完了まで約1分かかる。`READ_LOGS` は USB 接続で「USBデバッグ(セキュリティ設定)」を OFF→ON にした後の `pm grant` で通った(ワイヤレス経由では拒否された)。
+- **12/14 17:04 の不具合で決定的な証拠が取れた**: AA の `GH.AvailableAppFinder: App provider Media found available apps` の一覧に **SimpleTune だけがなかった**(Musicolet・YouTube Music は有り)。同日 16:05・16:07 の正常な接続では SimpleTune が一覧に入っていた。AA は SimpleTune を「メディアアプリ」と認めておらず、再生セッションだけを見て `app=ComponentInfo{dev.onboard.simpletune/}`(空のクラス名)に接続しようとして失敗する(`Got a component that doesn't exist` / `Unable to start service ... cmp=dev.onboard.simpletune/ not found`)。アイコンが出ない・全画面プレイヤーに移れないのはその結果。
+  - 端末の PackageManager には `PlaybackService` が正しく登録されていた。AA には `QUERY_ALL_PACKAGES` があり、可視性の制限ではない。
+  - 不具合の接続では AA の `:projection` プロセスが 17:04:40 に新規起動しており、その直後(17:04:44)の一覧作成の時点で既に SimpleTune がなかった。それ以前のログに SimpleTune への接続失敗は無く、「過去の失敗を覚えて除外した」説はこのバッファの範囲では支持されない。
+  - アプリの更新(インストール)直後に起きる、という説は否定(16:01 の更新の4分後は正常、12/11・12/12 の不具合は各日の更新より前)。
+  - この時点のアプリ側は正常(サービス稼働、空きメモリ約2.7GB、lmkd の kill なし)。AA の設定は ON のまま(デバッグログを強制・提供元不明のアプリ)。
+- v1.0.12: AA と同じ問い合わせ(`MediaBrowserService` を持つサービス)を自分で行い、結果(自分が含まれるか・他のアプリ・更新日時・installer・サービスの有効状態)を診断ログの `pm:` 行に記録する(サービス起動時、Bluetooth 出力追加時、AA 接続時、「載」「不」押下時)。診断用に `<queries>` を追加。
+  - 次の不具合で `pm: 自分=★含まない` なら端末(PackageManager)側の原因、`自分=含む` なのに AA の一覧に無ければ AA 内部の判断(アプリ側では直せない可能性が高い)。
+  - 12/14 17:27〜17:29 の3回の始動は全て正常で、`pm: 自分=含む`、`getRoot`、`getChildren 5/5` を確認。これが比較の基準。
+  - 不具合が出たら: 乗る前に「載」→ 不具合で「不」(1分待つ)→ AA のアプリ一覧をスクリーンショット → 可能ならエンジンをかけたまま(AA を終了させない)USB で PC に接続して `dumpsys` を確認。
 - 切り分け用に診断ログを持つ(アプリ内ファイル `files/diag.log`。「初期設定チェック・診断ログ」画面で共有/クリア)。記録内容: プロセス起動時の端末設定の状態(`env`)、サービスの起動/終了(`service`)、AA など接続元のパッケージ名(`conn`)、`getRoot`/`getChildren`(`browse`)、Bluetooth 接続での自動再開(`bt`)、再生状態(`player`)。
 - 不具合が出たら、まずエンジンを切る前に診断ログを共有する。サービスが起動していなければ `service: onCreate` が無く、AA が接続していなければ `conn: connect pkg=com.google.android.projection.gearhead` が無い。
