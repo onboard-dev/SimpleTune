@@ -198,8 +198,7 @@ fun MainScreen(vm: MainViewModel) {
                 ) { Text("載") }
                 TextButton(
                     onClick = {
-                        android.widget.Toast.makeText(ctx, "不具合を記録中…", android.widget.Toast.LENGTH_SHORT).show()
-                        RideLog.bug(ctx, envSummary(ctx)) { msg ->
+                                                RideLog.bug(ctx, envSummary(ctx)) { msg ->
                             android.widget.Toast.makeText(ctx, msg, android.widget.Toast.LENGTH_LONG).show()
                         }
                     },

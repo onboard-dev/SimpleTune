@@ -280,6 +280,7 @@ fun SetupDialog(onDismiss: () -> Unit) {
                             },
                             modifier = Modifier.padding(top = 8.dp),
                         ) { Text("ここまでのログを保存(AAの内部ログ含む)") }
+                        Text("※ 端末ログの許可画面が出たら「許可」を押してください。許可されても他アプリ(AA)のログが入らないことがあります。確実なログは、帰宅後に PC から adb で取ります。", style = MaterialTheme.typography.bodySmall)
                         if (saveStatus.isNotEmpty()) Text(saveStatus, style = MaterialTheme.typography.bodySmall)
                         if (savedList.isNotEmpty()) Text("保存済み:\n$savedList", fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 13.sp)
                         Text(

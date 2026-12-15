@@ -73,10 +73,11 @@ object RideLog {
         DiagLog.log("RIDE", "載 乗車前 " + snapshot(ctx, env))
     }
 
-    /** 「不」: 不具合を確認したら押す。状態を記録して、端末ログを保存する。 */
+    /** 「不」: 不具合を確認したら押す。状態を診断ログに記録する(端末ログの保存はしない)。 */
     fun bug(ctx: Context, env: String, onDone: (String) -> Unit) {
+        // 運転中に許可ダイアログを出さないため、端末ログの保存はしない。診断ログに状態だけ残し、端末ログは帰宅後に adb で取る。
         DiagLog.log("RIDE", "不 不具合を確認 " + snapshot(ctx, env))
-        saveLogcat(ctx, "bug", onDone)
+        Handler(Looper.getMainLooper()).post { onDone("不具合を記録しました(端末ログは帰宅後に adb で取得)") }
     }
 
     fun saveLogcat(ctx: Context, reason: String, onDone: (String) -> Unit) {
@@ -97,33 +98,48 @@ object RideLog {
         val hasPerm = ctx.checkSelfPermission("android.permission.READ_LOGS") == PackageManager.PERMISSION_GRANTED
         val dir = File(ctx.filesDir, "saved").apply { mkdirs() }
         val out = File(dir, "ride-${nameTime.format(Date(now))}-$reason.txt")
-        val p = ProcessBuilder("logcat", "-d", "-b", "all", "-v", "threadtime", "-T", logcatTime.format(Date(since)))
-            .redirectErrorStream(true).start()
-        val watchdog = ioScope.launch { delay(120_000); p.destroy() }
         var lines = 0L
         var kept = 0L
+        var info = ""
         out.bufferedWriter().use { w ->
             w.write("# reason=$reason saved=${logcatTime.format(Date(now))} since=${logcatTime.format(Date(since))} READ_LOGS=$hasPerm\n")
             w.write("# " + probeText + "\n")
-            var size = 0L
-            p.inputStream.bufferedReader().useLines { seq ->
-                for (l in seq) {
-                    lines++
-                    if (keep.containsMatchIn(l)) {
-                        kept++
-                        size += l.length + 1
-                        if (size > MAX_BYTES) break
-                        w.write(l); w.write("\n")
+            // 1回目: 時刻指定。0行だった場合は、件数指定(直近30万行)でやり直す。
+            // 許可ダイアログ(LogAccessDialog)の返事を待つ間、logcat は 0 行で終わる。許可が出るまで最大 90 秒、5 秒ごとに繰り返す。
+            val attempts = listOf(listOf("-T", logcatTime.format(Date(since)))) +
+                List(18) { listOf("-t", "300000") }
+            for ((n, extra) in attempts.withIndex()) {
+                val p = ProcessBuilder(listOf("logcat", "-d", "-b", "all", "-v", "threadtime") + extra)
+                    .redirectErrorStream(true).start()
+                val watchdog = ioScope.launch { delay(150_000); p.destroy() }
+                var l0 = 0L
+                var k0 = 0L
+                var size = 0L
+                p.inputStream.bufferedReader().useLines { seq ->
+                    for (l in seq) {
+                        l0++
+                        if (keep.containsMatchIn(l)) {
+                            k0++
+                            size += l.length + 1
+                            if (size > MAX_BYTES) break
+                            w.write(l); w.write("\n")
+                        }
                     }
                 }
+                val exit = try { p.waitFor() } catch (e: Exception) { -1 }
+                watchdog.cancel()
+                p.destroy()
+                lines += l0; kept += k0
+                if (n < 2 || l0 > 0) info += " 試行${n + 1}(${extra.joinToString(" ")}): ${l0}行 exit=$exit;"
+                if (l0 > 0) break
+                delay(5_000)
             }
+            w.write("# $info\n")
         }
-        watchdog.cancel()
-        p.destroy()
         trim(dir)
         val kb = out.length() / 1024
         val note = if (hasPerm) "" else "(READ_LOGS 未許可: 自アプリのログのみ)"
-        return "保存 ${out.name} 抽出${kept}行/全${lines}行 ${kb}KB $note"
+        return "保存 ${out.name} 抽出${kept}行/全${lines}行 ${kb}KB $note$info"
     }
 
     private fun trim(dir: File) {
