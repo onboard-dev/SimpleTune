@@ -403,6 +403,7 @@ private fun FilterDialog(
     var tabs by remember { mutableStateOf(initialTabs) }
     var excluded by remember { mutableStateOf(Settings.excludedPaths.value) }
     var fixed4 by remember { mutableStateOf(Settings.limitTabs4.value) }
+    var tabsDelay by remember { mutableStateOf(Settings.tabsDelaySec.value) }
     val label = currentPath.ifEmpty { "/" }
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -438,6 +439,20 @@ private fun FilterDialog(
                             }
                             androidx.compose.material3.Switch(checked = fixed4, onCheckedChange = { fixed4 = it })
                         }
+                        if (fixed4) {
+                            Text(
+                                "5個以上のタブの挿入タイミング(AA が getRoot してから)。「なし」は5つ目以降を出さない",
+                                style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp),
+                            )
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                for (sec in listOf(0, 5, 10, 15)) {
+                                    androidx.compose.material3.FilterChip(
+                                        selected = tabsDelay == sec, onClick = { tabsDelay = sec },
+                                        label = { Text(if (sec == 0) "なし" else "${sec}秒") },
+                                    )
+                                }
+                            }
+                        }
                     }
                     item {
                         TextButton(
@@ -464,6 +479,7 @@ private fun FilterDialog(
                     TextButton(onClick = {
                         // 変更が無ければタブ設定には触れない。空にしたら未設定(「再生中」だけ表示)
                         if (fixed4 != Settings.limitTabs4.value) Settings.setLimitTabs4(fixed4)
+                        if (tabsDelay != Settings.tabsDelaySec.value) Settings.setTabsDelaySec(tabsDelay)
                         onApply(if (tabs == initialTabs) null else tabs, excluded)
                     }) { Text("適用") }
                 }

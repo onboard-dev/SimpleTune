@@ -20,8 +20,17 @@ object Settings {
     private val _excludedPaths = MutableStateFlow<Set<String>>(emptySet())
 
     /** true なら AA のタブを先頭4つに固定する(5つ目以降は保存したまま AA には出さない)。 */
-    private val _limitTabs4 = MutableStateFlow(false)
+    private val _limitTabs4 = MutableStateFlow(true)
     val limitTabs4: StateFlow<Boolean> = _limitTabs4
+
+    /** 「タブを4つに固定」が ON のとき、AA が getRoot してから何秒後に 5 つ目以降のタブを追加するか(0=追加しない)。実験用。 */
+    private val _tabsDelaySec = MutableStateFlow(5)
+    val tabsDelaySec: StateFlow<Int> = _tabsDelaySec
+
+    fun setTabsDelaySec(v: Int) {
+        prefs.edit().putInt("tabsDelay", v).apply()
+        _tabsDelaySec.value = v
+    }
 
     val tabFolders: StateFlow<List<String>?> = _tabFolders
     val excludedPaths: StateFlow<Set<String>> = _excludedPaths
@@ -32,7 +41,8 @@ object Settings {
         _browsePath.value = prefs.getString("browse", null)
         _tabFolders.value = prefs.getString("tabs", null)?.split('\n')?.filter { it.isNotEmpty() }
         _excludedPaths.value = prefs.getStringSet("exc", emptySet())!!.toSet()
-        _limitTabs4.value = prefs.getBoolean("tabs4", false)
+        _limitTabs4.value = prefs.getBoolean("tabs4", true)
+        _tabsDelaySec.value = prefs.getInt("tabsDelay", 5)
     }
 
     fun setLimitTabs4(v: Boolean) {

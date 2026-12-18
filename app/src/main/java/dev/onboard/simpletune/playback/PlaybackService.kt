@@ -380,6 +380,33 @@ class PlaybackService : MediaLibraryService() {
         )
         .build()
 
+    // ---- 実験: 「タブを4つに固定」ON のとき、5 つ目以降は AA の getRoot から一定時間後に、こっそり追加する ----
+    @Volatile private var tabsExpanded = false
+    private var lastGearRoot = 0L
+    private var expandJob: kotlinx.coroutines.Job? = null
+
+    private fun visibleTabs(lib: Library): List<Folder> =
+        if (Settings.limitTabs4.value && !tabsExpanded) lib.tabs.take(4) else lib.tabs
+
+    private fun scheduleTabExpansion() {
+        val now = android.os.SystemClock.elapsedRealtime()
+        val fresh = now - lastGearRoot > 30_000L // 30 秒以内の連続 getRoot は同じ接続とみなす
+        lastGearRoot = now
+        val delaySec = Settings.tabsDelaySec.value
+        if (!Settings.limitTabs4.value || delaySec <= 0 || !fresh) return
+        tabsExpanded = false
+        expandJob?.cancel()
+        val total = LibraryRepo.library.value?.tabs?.size ?: 0
+        DiagLog.log("tabs", "getRoot: 4タブで返し、${delaySec}秒後に${total}タブへ増やす")
+        expandJob = scope.launch {
+            delay(delaySec * 1000L)
+            tabsExpanded = true
+            val n = LibraryRepo.library.value?.tabs?.size ?: 0
+            DiagLog.log("tabs", "${delaySec}秒経過: タブを${n}個に増やして notifyChildrenChanged")
+            session?.notifyChildrenChanged("d:", n, null)
+        }
+    }
+
     private inner class LibraryCallback : MediaLibrarySession.Callback {
 
         override fun onConnect(
@@ -407,6 +434,7 @@ class PlaybackService : MediaLibraryService() {
             params: LibraryParams?
         ): ListenableFuture<LibraryResult<MediaItem>> = scope.future {
             DiagLog.log("browse", "getRoot pkg=${browser.packageName} recent=${params?.isRecent} suggested=${params?.isSuggested}")
+            if (browser.packageName.contains("gearhead")) scheduleTabExpansion()
             // 「おすすめ/最近」の要求には、「再生中」フォルダ(現在曲から後ろ)を返す
             if (params?.isRecent == true || params?.isSuggested == true) return@future LibraryResult.ofItem(nowRoot(), params)
             // レガシー(AA)経由の onGetRoot は media3 がメインスレッドで future.get() するため、
@@ -454,7 +482,7 @@ class PlaybackService : MediaLibraryService() {
                 ?: return@future LibraryResult.ofError<ImmutableList<MediaItem>>(LibraryResult.RESULT_ERROR_BAD_VALUE)
             // ルートは「タブに出すフォルダ」(設定)だけを並べる。それ以外は通常のフォルダ内容
             val all = if (group == null && folder.path.isEmpty()) {
-                lib.tabs.map { it.toMediaItem() }
+                visibleTabs(lib).map { it.toMediaItem() }
             } else {
                 folder.sortedSubfolders(asc).map { it.toMediaItem() } +
                     folder.sortedTracks(asc).map { it.toMediaItem() }
@@ -463,7 +491,7 @@ class PlaybackService : MediaLibraryService() {
             // 20 件を超える場合は順序を保ったまま仮想フォルダ(「A 〜 B」)に分割する
             val laidOut = layoutGroups(false, folder.path, all, group?.from ?: 0, group?.to ?: all.size)
             // タブが未設定のときだけ、ルートに「再生中」を出す(設定済みならユーザーが選んだタブだけ)
-            val head = if (group == null && folder.path.isEmpty() && lib.tabs.isEmpty()) listOf(nowRoot()) else emptyList()
+            val head = if (group == null && folder.path.isEmpty() && visibleTabs(lib).isEmpty()) listOf(nowRoot()) else emptyList()
             val result = if (page == 0) head + laidOut else emptyList()
             DiagLog.log("browse", "getChildren parent=$parentId -> ${result.size}/${all.size}")
             LibraryResult.ofItemList(ImmutableList.copyOf(result), params)
